@@ -6,6 +6,7 @@
 void nexo_iniciar(void);                       /* na entrada do jogo: as respostas do NexoVR e a rede */
 int nexo_fila(void);                           /* a nossa fila de contas na placa; 0 = pronta */
 void nexo_visao(float tan[4], float *centro);  /* o que o Quest mostra: fora, dentro, cima, baixo do olho esquerdo */
+u32 nexo_centre_count(void);                   /* changes when tracker space itself moved (the Quest centred anew) */
 void nexo_recentrar(void);                     /* a pessoa centralizou no Quest */
 void *nexo_memoria(size_t n);                  /* memoria que o processador le depressa; 0 = nao ha */
 int nexo_vez(void);                            /* este quadro vai ao Quest? */

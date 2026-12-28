@@ -68,6 +68,14 @@ static void prever(const float pos[3], const float q[4], const float lin[3], con
 static int s_avisar_centro;
 int cab_avisar_centro(void) { return __atomic_exchange_n(&s_avisar_centro, 0, __ATOMIC_ACQ_REL); }
 
+uint32_t cab_centre_count(void)
+{
+    pthread_mutex_lock(&s_lock);
+    const uint32_t n = s.vezes;
+    pthread_mutex_unlock(&s_lock);
+    return n;
+}
+
 static void centrar(const float pos[3], const float q[4])
 {
     const float frente[3] = {0, 0, -1};

@@ -5,6 +5,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "comfort.h"
 #include "vr2.h"
+#ifdef NEXO
+#include "nexo.h"
+#endif
 
 void vr_submit_frame(const struct vr_frame *src) {
   u32 seq = g_vr.frame_w + 1;
@@ -760,6 +763,9 @@ void vr_get_pose(int hmd, u64 prediction_time, struct tracked *out) {
   if (prediction_time)
     prediction_time += vr2_made_delay(); /* a made picture goes first: the head as the frame itself is shown */
   float p[3], q[4];
+#ifdef NEXO /* read before the pose: a centre that moves in between re-seats at the next one, never on a pose from the old space */
+  u32 centre = nexo_centre_count();
+#endif
   if (vr2_head_pose(prediction_time, p, q)) {
     /* The tracker starts in a provisional frame (IMU only) and moves to its map frame when it
      * relocalises: a jump no head makes within 100 ms re-seats the player. */
@@ -772,10 +778,25 @@ void vr_get_pose(int hmd, u64 prediction_time, struct tracked *out) {
       if (dot < 0)
         dot = -dot;
       if (dx * dx + dy * dy + dz * dz > 0.25f * 0.25f || dot < 0.966f) {
+#ifdef NEXO /* the Quest has no provisional frame: a pose far off for a moment comes back, and re-seating on it would leave the
+             * whole game turned to wherever the player was looking */
+        static u32 jumps;
+        LOG_FIRST(jumps, 40, "vr: head pose jumped (%f m, cos %f) at %f %f %f: not a new seat", fsqrt(dx * dx + dy * dy + dz * dz),
+                  dot, p[0], p[1], p[2]);
+#else
         LOG("vr: tracker jumped (%f m, cos %f): re-seat", fsqrt(dx * dx + dy * dy + dz * dz), dot);
         vr_recenter();
+#endif
       }
     }
+#ifdef NEXO
+    static u32 seated_centre;
+    if (g_seat.ok && centre != seated_centre) {
+      LOG("vr: the Quest centred anew: re-seat");
+      vr_recenter();
+    }
+    seated_centre = centre;
+#endif
     memcpy(g_head.pos, p, 12);
     memcpy(g_head.rot, q, 16);
     g_head.valid = 1;

@@ -112,6 +112,7 @@ void nexo_visao(float tan[4], float *centro)
     memcpy(tan, v.tan, sizeof v.tan);
     *centro = v.centro;
 }
+u32 nexo_centre_count(void) { return cab_centre_count(); }
 void nexo_recentrar(void)
 {
     if (cab_avisar_centro())
