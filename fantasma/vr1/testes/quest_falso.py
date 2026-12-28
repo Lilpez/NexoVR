@@ -47,9 +47,22 @@ while time.monotonic() < fim:
     a = time.monotonic()
     if quem and a >= prox:
         prox = a + 1/72; seq += 1; tt = a - z; g = q(.6*math.sin(tt), .2*math.sin(1.7*tt)); giros[seq] = g
-        c = bytearray(80); c[:4] = b'FAN1'; struct.pack_into('<IIHHQ', c, 4, seq, 7, 3, 0, 500 + int(tt*1e6))
-        struct.pack_into('<3f4f3f3ff', c, 24, .1*math.sin(tt), 1.6, 0, *g, 0, 0, 0, 0, 0, 0, .063); s.sendto(c, quem)
+        centro = int(pasta.endswith('/centro') and tt >= 3)                       # the player centres anew
+        salto = pasta.endswith('/maos') and 5.5 <= tt < 5.54                       # a head speed that is not one, for 40 ms
+        c = bytearray(80); c[:4] = b'FAN1'; struct.pack_into('<IIHHQ', c, 4, seq, 7, 3, centro, 500 + int(tt*1e6))
+        struct.pack_into('<3f4f3f3ff', c, 24, .1*math.sin(tt), 1.6, 0, *g, 20*salto, 0, 0, 0, 40*salto, 0, .063); s.sendto(c, quem)
+        if pasta.endswith('/maos') and 1 <= tt < 6:      # bare hands 19 cm apart, 30 cm up and down; only the right one from 3.5 s, none after 6 s
+            y = 1.1 + .15*math.sin(2*tt); c = bytearray(80); c[:4] = b'FANP'; struct.pack_into('<IIH', c, 4, seq, 7, 3 if tt < 3.5 else 2)
+            struct.pack_into('<Q', c, 16, 500 + int(tt*1e6)); struct.pack_into('<6f', c, 24, -.095, y, -.4, .095, y, -.4); s.sendto(c, quem)
+        if pasta.endswith(('/solta', '/lenta', '/acena')) and 1 <= tt:      # both seen; the left lets go at 3 s: into the lap, then the right moves alone (solta; lenta: slower, hardly shaking it), or waves (acena)
+            f = min(max(tt - 3, 0)/.3, 1); e = [-.095 - .355*f, 1.1 - .25*f, -.4 + .3*f]; y = 1.1
+            if not pasta.endswith('/acena'): y += .15*math.sin((1.2 if pasta.endswith('/lenta') else 2)*max(tt - 3.9, 0))
+            else: e[1] += .15*math.sin(4*max(tt - 3.3, 0))
+            c = bytearray(80); c[:4] = b'FANP'; struct.pack_into('<IIH', c, 4, seq, 7, 3); struct.pack_into('<Q', c, 16, 500 + int(tt*1e6))
+            struct.pack_into('<6f', c, 24, *e, .095, y, -.4); s.sendto(c, quem)
         for l in (0, 1):
+            if pasta.endswith(('/maos', '/solta', '/lenta', '/acena')):                  # no Touch in hand
+                c = bytearray(80); c[:4] = b'FANC'; struct.pack_into('<IIH', c, 4, seq, 7, l << 2); c[78] = c[79] = 128; s.sendto(c, quem); continue
             c = bytearray(80); c[:4] = b'FANC'; struct.pack_into('<IIH', c, 4, seq, 7, 3 | l << 2); struct.pack_into('<Q', c, 16, 500 + int(tt*1e6))
             struct.pack_into('<3f4f3f3f', c, 24, .2*(2*l - 1), 1.2, -.3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0); c[78] = c[79] = 128; s.sendto(c, quem)
 t.join()

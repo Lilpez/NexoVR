@@ -196,6 +196,39 @@ int main(int argc, char **argv)
         fan_coordenadas = 2;
         CHECK(fan_sceVrTracker2GetPlayAreaBoundaryGeometry(rr) == (int)0x8A740021 && fan_sceVrTracker2GetPlayAreaOrientedBoundingBox(rr) == (int)0x8A740021);
     }
+    {   /* bare hands: a palm lands where a controller at the same place does, and goes when it is not seen */
+        static uint32_t head = 5000;
+        uint8_t m[80] = {0}, c[80] = {0};
+        const uint32_t ses = 8;
+        uint32_t sq = 1;
+        uint16_t both = 3, left = 1, hb = 7;
+        const float palms[6] = {1.4f, 1.0f, -2.3f, 1.6f, 1.1f, -2.3f};
+        const float grip[7] = {1.6f, 1.1f, -2.3f, 0, 0, 0, 1};
+        float a[3], z[3];
+        fan_controle k;
+        now += 10000000;
+        const uint32_t centred = cab_centre_count();
+        montar(b, ++head, ses, 11000000, 0.4); CHECK(cab_pacote(b, 80, now, r) == 1 && cab_centre_count() == centred + 1);   /* centred anew, turned and off to a side */
+        CHECK(cab_palm_at(0, a) == 0 && cab_palm_at(1, a) == 0);
+        memcpy(m, "FANP", 4); memcpy(m + 4, &sq, 4); memcpy(m + 8, &ses, 4); memcpy(m + 12, &both, 2); memcpy(m + 24, palms, 24);
+        CHECK(cab_palms(m, 80, now) == 1 && cab_palms(m, 80, now) == 0);                 /* the same one again */
+        CHECK(cab_palm_at(0, a) == 1 && cab_palm_at(1, z) == 1);
+        const uint32_t cs = 90; const uint64_t rel = 11000000;
+        memcpy(c, "FANC", 4); memcpy(c + 4, &cs, 4); memcpy(c + 8, &ses, 4); memcpy(c + 12, &hb, 2); memcpy(c + 16, &rel, 8); memcpy(c + 24, grip, 28);
+        CHECK(cab_controle(c, 80, now) == 1); fan_controle_at(1, now, &k);
+        for (int i = 0; i < 3; i++) CHECK(fabsf(k.pos[i] - z[i]) < 1e-4f);
+        CHECK(fabsf(sqrtf((a[0] - z[0]) * (a[0] - z[0]) + (a[1] - z[1]) * (a[1] - z[1]) + (a[2] - z[2]) * (a[2] - z[2])) - 0.2236f) < 1e-3f);
+        float back[3], bq[4] = {0, 0, 0, 1}; memcpy(back, z, 12); cab_volta(back, bq);
+        for (int i = 0; i < 3; i++) CHECK(fabsf(back[i] - palms[3 + i]) < 1e-4f);
+        now += 100000; sq = 2; memcpy(m + 4, &sq, 4); memcpy(m + 12, &left, 2); CHECK(cab_palms(m, 80, now) == 1);
+        now += 60000; CHECK(cab_palm_at(0, a) == 1 && cab_palm_at(1, a) == 0);           /* the right one unseen for 160 ms */
+        now += 100000; CHECK(cab_palm_at(0, a) == 0);
+        sq = 1; memcpy(m + 4, &sq, 4); CHECK(cab_palms(m, 80, now) == 0);                /* late */
+        sq = 3; memcpy(m + 4, &sq, 4); memset(m + 24, 0xff, 4); CHECK(cab_palms(m, 80, now) == 0 && cab_palm_at(0, a) == 0);   /* NaN */
+        memcpy(m + 24, palms, 24); CHECK(cab_palms(m, 79, now) == 0);
+        const uint32_t other = 99; memcpy(m + 8, &other, 4); CHECK(cab_palms(m, 80, now) == 0);
+        memcpy(m + 8, &ses, 4); CHECK(cab_palms(m, 80, now) == 1);
+    }
     printf("%s: pior erro de previsao %.2f graus e %.1f mm, com 100 graus/s, 30 ms adiante e 2%% de perda\n", fails ? "FALHOU" : "OK", pior, pior_x * 1000);
     return fails != 0;
 }

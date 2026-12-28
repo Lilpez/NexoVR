@@ -195,6 +195,10 @@ int main(int argc, char **argv)
     const int hmd = ((int (*)(int, int, int, void *))acha("h_sceHmdOpen", 1))(0x10000000, 0, 0, 0);
     ((int (*)(void *))acha("h_sceVrTrackerInit", 1))(0);
     ((int (*)(u32, int))acha("h_sceVrTrackerRegisterDevice", 1))(0, hmd);
+    const int lenta = argc > 2 && !strcmp(argv[2], "lenta"), solta = lenta || (argc > 2 && !strcmp(argv[2], "solta")), acena = argc > 2 && !strcmp(argv[2], "acena");
+    const int maos = solta || acena || (argc > 2 && !strcmp(argv[2], "maos")), pad = 0x4321;       /* a game that tracks its DualShock 4 */
+    float pad_lo[2] = {1e9f, 1e9f}, pad_hi[2] = {-1e9f, -1e9f}, side_lo = 1e9f, side_hi = -1e9f, pad_end = 0; u32 pad_n = 0;
+    if (maos) ((int (*)(u32, int))acha("h_sceVrTrackerRegisterDevice", 1))(1, pad);
     float fov[4]; ((int (*)(int, float *))acha("h_sceHmdGetFieldOfView", 1))(hmd, fov);
     static u8 mem[64]; u64 res[8] = {(u64)mem, (u64)mem};
     printf("ReprojectionInitialize -> %x\n", ((int (*)(void *, int, void *))acha("h_sceHmdReprojectionInitialize", 1))(res, 0, 0));
@@ -221,6 +225,25 @@ int main(int argc, char **argv)
     for (; us() - t0 < (u64)seg * 1000000; n++) {
         struct vrt_result r; struct vrt_get_result_param g = {.size = sizeof g, .handle = hmd, .user_frame_number = n, .prediction_time = us() + 16000};
         res_t(&g, &r);
+        if (maos) {
+            static float ds4[64]; ds4[6] = 1; ((u8 *)ds4)[0x4c] = 1;             /* the gamepad as libScePad reads it: level, still, connected */
+            /* it turns and shakes when a hand moves it; the other hand letting go (4.4 to 5.2 s) only turns it */
+            const float at = (us() - t0) / 1e6f, go = solta && at > 5.3f, jolt = at > 4.4f && at < 5.2f;
+            ds4[8] = 1 + (go && !lenta ? .12f : .01f) * sinf(40 * at); ds4[10] = go ? (lenta ? .25f : .6f) : jolt ? .4f : .05f;
+            ((void (*)(void *))acha("vr_pad_read", 1))(ds4);
+            struct vrt_result p; struct vrt_get_result_param gp = {.size = sizeof gp, .handle = pad, .user_frame_number = n, .prediction_time = us() + 16000};
+            const float t = (us() - t0) / 1e6f; res_t(&gp, &p); const struct vrt_pose *c = &p.pad.device_pose;
+            if (!(n % 15)) printf("   pad at %.1f s: %.3f %.3f %.3f\n", t, c->px, c->py, c->pz);
+            /* the hands (quest_falso.py) go up and down: both seen, then the right one alone, 30 cm */
+            const int w = t > 3.5f && t < 4.9f ? 0 : t > (lenta ? 6.2f : solta ? 5.9f : 5.3f) && t < (solta ? 8.5f : 7.4f) ? 1 : -1;
+            if (w >= 0) {
+                if (c->py > pad_hi[w]) pad_hi[w] = c->py;
+                if (c->py < pad_lo[w]) pad_lo[w] = c->py;
+                if (c->px > side_hi) side_hi = c->px;
+                if (c->px < side_lo) side_lo = c->px;
+            }
+            pad_end = c->py, pad_n++;
+        }
         const struct vrt_pose *d = &r.hmd.device_pose;
         struct hmd_tracker_state ts = {{d->px, d->py, d->pz}, {d->qx, d->qy, d->qz, d->qw}, 0, us(), us(), n, 0};
         /* enche a fila de "nada" uma vez, para a volta dela acontecer no meio da prova */
@@ -240,5 +263,12 @@ int main(int argc, char **argv)
     }
     usleep(300000);
     printf("JOGO: %u quadros; placa: %d montagens, %d imagens, %d voltas na fila, %d leituras fora; memoria tirada do jogo %lu MB; chip: %d aberto, %d quadros\n", n, s_comp, s_yuv, s_voltas, ruim, (unsigned long)(DM - s_livre) >> 20, s_chip_abertos, s_chip_quadros);
+    if (maos) {
+        const int certo = acena ? pad_n > 100 && pad_hi[1] - pad_lo[1] < .04f && side_hi - side_lo < .04f :
+            lenta ? pad_n > 100 && pad_hi[1] - pad_lo[1] > .19f && pad_hi[1] - pad_lo[1] < .32f && pad_hi[1] > -.37f && side_hi - side_lo < .04f :
+            solta ? pad_n > 100 && pad_hi[1] - pad_lo[1] > .27f && pad_hi[1] - pad_lo[1] < .32f && side_hi - side_lo < .04f : pad_n > 100 && pad_hi[0] - pad_lo[0] > .17f && pad_hi[1] - pad_lo[1] > .27f && pad_hi[1] - pad_lo[1] < .32f && side_hi - side_lo < .02f;
+        printf("%s: %u pad reads; both hands: height %.3f to %.3f m; one hand: %.3f to %.3f m; sideways %.3f m; at the end %.3f\n", certo ? "JOGO" : "ERRO", pad_n, pad_lo[0], pad_hi[0], pad_lo[1], pad_hi[1], side_hi - side_lo, pad_end);
+        if (!certo) ruim++;
+    }
     fflush(stdout); _exit(ruim != 0 || !s_voltas || (s_com_chip && !s_chip_quadros));
 }
