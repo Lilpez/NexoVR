@@ -13,6 +13,10 @@
     <!-- a camera atras do menu ("Seu quarto"), so se a pessoa escolher -->
     <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="false" />
 
+    <!-- bare hands around a DualSense place it in PS VR1 games (entrada.c); the app works without them -->
+    <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+    <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- atualizar por dentro do app: o sistema sempre pede a confirmacao da pessoa -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

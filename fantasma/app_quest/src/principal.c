@@ -38,6 +38,7 @@ void desenho_placa_texto(const char *const *linhas, int n);
 void desenho_placa(const float p[16], const float v[16]);
 /* entrada.c */
 int entrada_criar(XrInstance in, XrSession se);
+void entrada_hands_start(XrInstance in, XrSystemId sis, XrSession se, int has_source);
 void entrada_nova_sessao(void);
 void entrada_recentrar(void);
 int entrada_maos_contagem(int m);
@@ -312,7 +313,7 @@ static int xr_iniciar(struct android_app *app)
     XrExtensionProperties *ex = calloc(n ? n : 1, sizeof *ex);
     for (uint32_t i = 0; i < n; i++) ex[i].type = XR_TYPE_EXTENSION_PROPERTIES;
     xrEnumerateInstanceExtensionProperties(NULL, n, &n, ex);
-    const char *pedidas[9];
+    const char *pedidas[11];
     uint32_t np = 0;
     pedidas[np++] = XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME;
     pedidas[np++] = XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME;
@@ -327,6 +328,10 @@ static int xr_iniciar(struct android_app *app)
     }
     X.tem_forca = tem_extensao(ex, n, XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
     if (X.tem_forca) pedidas[np++] = XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME;
+    const int hands = tem_extensao(ex, n, XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+    const int hands_source = hands && tem_extensao(ex, n, XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
+    if (hands) pedidas[np++] = XR_EXT_HAND_TRACKING_EXTENSION_NAME;
+    if (hands_source) pedidas[np++] = XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME;
     const int tem_gles = tem_extensao(ex, n, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME);
     free(ex);
     if (!tem_gles) {
@@ -438,6 +443,8 @@ static int xr_iniciar(struct android_app *app)
         LOGI("OpenXR: taxas da tela: %s", t);
     }
     entrada_criar(X.in, X.se);
+    if (hands) entrada_hands_start(X.in, X.sis, X.se, hands_source);
+    else LOGI("hands: this headset's OpenXR has no hand tracking");
     if (desenho_iniciar() != 0) LOGW("desenho: nao iniciou; so a placa");
     if (X.tem_pass) {   /* a camera do Quest atras do menu, quando a pessoa escolhe "Seu quarto" */
         PFN_xrCreatePassthroughFB criar = NULL;

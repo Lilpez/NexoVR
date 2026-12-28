@@ -121,6 +121,81 @@ static XrPath caminho(XrInstance in, const char *s)
     return p;
 }
 
+/* -- bare hands: where each palm is, for the PS5 to place a DualSense held between them ("FANP", src/cabeca.h) -- */
+static XrHandTrackerEXT s_hand[2];
+static PFN_xrLocateHandJointsEXT s_locate_hand;
+static int s_hand_source;         /* the runtime says whether a hand is really seen or made up from a controller */
+static int s_bare[2];             /* this hand is bare and seen in this frame */
+
+void entrada_hands_start(XrInstance in, XrSystemId sis, XrSession se, int has_source)
+{
+    XrSystemHandTrackingPropertiesEXT hp = {.type = XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT};
+    XrSystemProperties sp = {.type = XR_TYPE_SYSTEM_PROPERTIES, .next = &hp};
+    PFN_xrCreateHandTrackerEXT create = NULL;
+    PFN_xrLocateHandJointsEXT locate = NULL;
+    xrGetInstanceProcAddr(in, "xrCreateHandTrackerEXT", (PFN_xrVoidFunction *)&create);
+    xrGetInstanceProcAddr(in, "xrLocateHandJointsEXT", (PFN_xrVoidFunction *)&locate);
+    if (xrGetSystemProperties(in, sis, &sp) != XR_SUCCESS || !hp.supportsHandTracking || !create || !locate) {
+        LOGI("hands: hand tracking is off on this headset");
+        return;
+    }
+    for (int m = 0; m < 2; m++) {
+        XrHandTrackingDataSourceEXT seen = XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT;
+        const XrHandTrackingDataSourceInfoEXT si = {.type = XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT,
+                                                    .requestedDataSourceCount = 1, .requestedDataSources = &seen};
+        const XrHandTrackerCreateInfoEXT ci = {.type = XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT, .next = has_source ? &si : NULL,
+                                               .hand = m ? XR_HAND_RIGHT_EXT : XR_HAND_LEFT_EXT,
+                                               .handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT};
+        const XrResult r = create(se, &ci, &s_hand[m]);
+        if (r != XR_SUCCESS) {
+            LOGW("hands: the %s tracker did not open (%d)", m ? "right" : "left", r);
+            s_hand[m] = XR_NULL_HANDLE;
+            return;
+        }
+    }
+    s_hand_source = has_source;
+    s_locate_hand = locate;
+    LOGI("hands: ready (data source %s)", has_source ? "known" : "not told");
+}
+
+static void send_palms(XrSpace chao, XrTime xt, double agora, int foco)
+{
+    uint8_t d[80] = {0};
+    uint16_t bits = 0;
+    s_bare[0] = s_bare[1] = 0;
+    if (!s_locate_hand || !foco) return;
+    for (int m = 0; m < 2; m++) {
+        XrHandJointLocationEXT j[XR_HAND_JOINT_COUNT_EXT];
+        memset(j, 0, sizeof j);
+        XrHandTrackingDataSourceStateEXT src = {.type = XR_TYPE_HAND_TRACKING_DATA_SOURCE_STATE_EXT};
+        XrHandJointLocationsEXT jl = {.type = XR_TYPE_HAND_JOINT_LOCATIONS_EXT, .next = s_hand_source ? &src : NULL,
+                                      .jointCount = XR_HAND_JOINT_COUNT_EXT, .jointLocations = j};
+        const XrHandJointsLocateInfoEXT li = {.type = XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT, .baseSpace = chao, .time = xt};
+        if (s_locate_hand(s_hand[m], &li, &jl) != XR_SUCCESS || !jl.isActive) continue;
+        if (s_hand_source && (!src.isActive || src.dataSource != XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT)) continue;
+        const XrHandJointLocationEXT *palm = &j[XR_HAND_JOINT_PALM_EXT];
+        if (!(palm->locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) continue;
+        const float p[3] = {palm->pose.position.x, palm->pose.position.y, palm->pose.position.z};
+        porf(d, 24 + 12 * m, p, 3);
+        bits |= (uint16_t)(1 << m);
+        s_bare[m] = 1;
+    }
+    static int before = -1;
+    static unsigned said;
+    if (bits != before && said < 40) {
+        said++;
+        LOGI("hands: %s", bits == 3 ? "both seen" : bits ? "one seen" : "not seen");
+    }
+    before = bits;
+    if (!bits) return;
+    memcpy(d, "FANP", 4);
+    por32(d, 4, s_seq);
+    por32(d, 8, atomic_load(&g_sessao));
+    por16(d, 12, bits);
+    por64(d, 16, (uint64_t)llround(agora * 1000.0));
+    rede_para_ps5(d);
+}
+
 int entrada_criar(XrInstance in, XrSession se)
 {
     XrActionSetCreateInfo ci = {.type = XR_TYPE_ACTION_SET_CREATE_INFO, .priority = 0};
@@ -292,6 +367,13 @@ static void enviar_maos(XrSession se, XrSpace chao, XrTime xt, double t, double 
             s_segura = 0;
         }
     }
+    /* A bare hand is no controller: were the runtime to pass its pinch off as a Touch, the game would see a controller that is
+     * not there, with a trigger pulled by the grip on the DualSense. The menu above still takes it. */
+    for (int m = 0; m < 2; m++)
+        if (s_bare[m]) {
+            s_presente[m] = 0;
+            s_ultima[m].tem = 0;
+        }
     const int menu = atomic_load(&g_menu_aberto);
     /* Os dois analogicos apertados juntos sao o Options, pelo tempo que ficarem apertados: os jogos pedem "segure Options"
      * (o Horizon Call of the Mountain, para calibrar a posicao). Antes era so um toque de 120 ms e segurar centralizava
@@ -378,6 +460,7 @@ void entrada_quadro(XrSession se, XrSpace chao, XrTime xt, const XrPosef *cabeca
 {
     const double t = (double)xt / 1e6, agora = agora_ms();
     enviar_cabeca(cabeca, posicao, olhos, t, agora);
+    send_palms(chao, xt, agora, foco);
     enviar_maos(se, chao, xt, t, agora, foco);
 }
 

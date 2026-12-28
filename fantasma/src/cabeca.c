@@ -44,6 +44,14 @@ static struct {
     float pos[3], q[4], lin[3], ang[3];
 } s_mao[2];
 
+/* the bare hands' palms, in the Quest's space */
+#define PALM_LIVE_US 150000
+static struct {
+    uint32_t seq, session;
+    uint64_t seen[2];                /* 0 = never */
+    float pos[2][3];
+} s_palms;
+
 /* A pose `us` microssegundos depois. */
 static int64_t s_prever_max = PREVER_MAX_US;
 static void prever(const float pos[3], const float q[4], const float lin[3], const float ang[3], int64_t us,
@@ -396,6 +404,54 @@ int cab_controle(const uint8_t *b, size_t n, uint64_t agora)
     }
     pthread_mutex_unlock(&s_lock);
     return 1;
+}
+
+int cab_palms(const uint8_t *b, size_t n, uint64_t agora)
+{
+    uint32_t seq, session;
+    uint16_t bits;
+    float f[6];
+    if (n != CAB_BYTES || memcmp(b, "FANP", 4) != 0)
+        return 0;
+    memcpy(&seq, b + 4, 4);
+    memcpy(&session, b + 8, 4);
+    memcpy(&bits, b + 12, 2);
+    memcpy(f, b + 24, sizeof f);
+    for (int i = 0; i < 2; i++)
+        if ((bits >> i & 1) && !finitos(f + 3 * i, 3, 100.0f))
+            return 0;
+    pthread_mutex_lock(&s_lock);
+    const int fresh = s_palms.session != session;
+    if (!session || session != s.st.sessao || (!fresh && (int32_t)(seq - s_palms.seq) <= 0)) {
+        pthread_mutex_unlock(&s_lock);
+        return 0;
+    }
+    if (fresh)
+        s_palms.seen[0] = s_palms.seen[1] = 0;
+    s_palms.session = session;
+    s_palms.seq = seq;
+    for (int i = 0; i < 2; i++)
+        if (bits >> i & 1) {
+            memcpy(s_palms.pos[i], f + 3 * i, 12);
+            s_palms.seen[i] = agora;
+        }
+    pthread_mutex_unlock(&s_lock);
+    return 1;
+}
+
+int cab_palm_at(int side, float pos[3])
+{
+    const uint64_t agora = fan_host_now_us();
+    float q[4] = {0, 0, 0, 1}, lin[3] = {0}, ang[3] = {0};
+    side &= 1;
+    pthread_mutex_lock(&s_lock);
+    const int ok = s_palms.seen[side] && s_palms.session == s.st.sessao && agora < s_palms.seen[side] + PALM_LIVE_US;
+    if (ok) {
+        memcpy(pos, s_palms.pos[side], 12);
+        para_jogo(pos, q, lin, ang);
+    }
+    pthread_mutex_unlock(&s_lock);
+    return ok;
 }
 
 /* do lado do Quest para os bits do scePad: [lado][bit] */

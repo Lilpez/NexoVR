@@ -112,6 +112,15 @@ void nexo_visao(float tan[4], float *centro)
     memcpy(tan, v.tan, sizeof v.tan);
     *centro = v.centro;
 }
+int nexo_palm(int hand, float pos[3])
+{
+    static volatile u32 said;
+    if (!cab_palm_at(hand, pos))
+        return 0;
+    if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+        LOG("nexo: the Quest sees the player's hands");
+    return 1;
+}
 u32 nexo_centre_count(void) { return cab_centre_count(); }
 void nexo_recentrar(void)
 {

@@ -137,6 +137,7 @@ static struct {
   volatile u32 ok, realign;
   float q[4];      /* libScePad orientation, latest sample */
   float w[3];      /* its angular velocity, in the controller's frame */
+  float turn, shake, weight; /* most it turned (rad/s) and shook (share of its weight) since grip_hand looked */
   float align[4];  /* libScePad's frame -> game space (heading) */
   float anchor[3]; /* smoothed head position (game space) */
   float shown[3];  /* where it is reported, gliding to where it is held */
@@ -406,12 +407,112 @@ static void seat_comfort(const float p[3], const float q[4], u64 now, float kept
  * controller's sideways axis: the heading is pulled towards facing straight out of it at 1.5/s,
  * and the middle sits 3.5 cm ahead along it (the palms close round the grips, behind it). One
  * hand alone is not used: libSceVrHand seldom keeps track of a single hand round a controller.
+ * The Quest does: there, one palm that was holding it carries it on (g_grip).
  * goal: where it is held, in game space. */
+#define GRIP_KEEP 2000000 /* us */
+static struct {
+  float off[2][3]; /* from each palm to where the controller is held, in the controller's frame */
+  u64 seen;        /* a palm was last seen */
+  u32 ok;
+  /* one hand let go with both still seen (grip_hand) */
+  u64 last, loose, steady, looked;
+  float slow, at[2][3];
+  int holder, score;
+} g_grip = {.holder = -1};
+
+#ifdef NEXO
+/* Which hand has the controller: -1 both (*both) or not known, 0 left, 1 right. A hand let go when the palms' distance
+ * leaves what it was, and is back when they are near and steady again. In between, the hand that moves while the other is
+ * still has it if the controller turns and shakes along, and does not if the controller lies quiet. */
+static int grip_hand(int saw, const float l[3], const float r[3], float apart, int *both) {
+  u64 now = now_us();
+  float dt = (float)(now - g_grip.last) * 1e-6f;
+  int fits = *both;
+  *both = 0;
+  if (!saw) {
+    if (now - g_grip.seen > GRIP_KEEP)
+      g_grip.ok = 0;
+    return -1;
+  }
+  g_grip.seen = now;
+  if (saw != 3) { /* the one seen, unless the other is known to have it */
+    int h = saw == 2;
+    return g_grip.ok && (g_grip.holder < 0 || g_grip.holder == h) ? h : -1;
+  }
+  if (now - g_grip.last > 300000)
+    g_grip.slow = apart, dt = 0;
+  g_grip.last = now;
+  g_grip.slow += (apart - g_grip.slow) * (dt / (0.7f + dt));
+  float off = apart > g_grip.slow ? apart - g_grip.slow : g_grip.slow - apart;
+  if (!g_grip.ok) {
+    g_grip.loose = 0, g_grip.holder = -1;
+    *both = fits;
+    return -1;
+  }
+  if (!g_grip.loose && (!fits || off > 0.04f))
+    g_grip.loose = g_grip.steady = now, g_grip.looked = 0, g_grip.holder = -1, g_grip.score = 0;
+  if (!g_grip.loose) {
+    g_grip.holder = -1;
+    *both = 1;
+    return -1;
+  }
+  if (!fits || off > 0.02f)
+    g_grip.steady = now;
+  if (now - g_grip.steady > 300000) {
+    g_grip.loose = 0, g_grip.holder = -1;
+    *both = 1;
+    return -1;
+  }
+  u64 since = now - g_grip.looked;
+  if (since < 50000)
+    return g_grip.holder;
+  float turn = g_pad.turn, shake = g_pad.shake, v[2];
+  g_pad.turn = g_pad.shake = 0;
+  for (int h = 0; h < 2; h++) {
+    const float *p = h ? r : l, *b = g_grip.at[h];
+    float d[3] = {p[0] - b[0], p[1] - b[1], p[2] - b[2]};
+    v[h] = fsqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) / ((float)since * 1e-6f);
+    memcpy(g_grip.at[h], p, 12);
+  }
+  g_grip.looked = now;
+  /* letting go itself shakes it: not the first moment */
+  if (since > 200000 || now - g_grip.loose < 300000)
+    return g_grip.holder;
+  int m = v[1] > v[0], with = 0;
+  if (v[m] > 0.07f && v[!m] < 0.05f) {
+    if (turn < 0.15f && shake < 0.03f)
+      with = v[m] > 0.3f ? -4 : 0;
+    else /* only turning a little is what the other hand's hold does too: that takes 0.6 s to count, not 0.15 */
+      with = turn > 0.3f && shake > 0.03f ? 4 : 1;
+  }
+  g_grip.score += m ? with : -with;
+  g_grip.score = g_grip.score > 24 ? 24 : g_grip.score < -24 ? -24 : g_grip.score;
+  int holder = g_grip.score >= 12 ? 1 : g_grip.score <= -12 ? 0 : g_grip.holder;
+  if (holder != g_grip.holder) {
+    static u32 logged;
+    if (logged++ < 100)
+      LOG("vr: the %s hand has the controller (hands at %f and %f m/s, it turns %f rad/s, shakes %f)",
+          holder ? "right" : "left", v[0], v[1], turn, shake);
+    g_grip.holder = holder;
+  }
+  return holder;
+}
+#endif
+static void grip_save(const float l[3], const float r[3], const float goal[3], const float q[4]) {
+  float rot[4], inv[4];
+  qmul(g_pad.align, q, rot);
+  qconj(rot, inv);
+  for (int h = 0; h < 2; h++) {
+    const float *p = h ? r : l, d[3] = {goal[0] - p[0], goal[1] - p[1], goal[2] - p[2]};
+    qrot(inv, d, g_grip.off[h]);
+  }
+  g_grip.ok = 1;
+}
 static int pad_in_hands(const float q[4], float dt, float goal[3]) {
   static const float id[4] = {0.0f, 0.0f, 0.0f, 1.0f};
   static int held = -1;
   float l[3], r[3];
-  int ok = g_seat.ok && hand_palm(0, l) && hand_palm(1, r);
+  int saw = g_seat.ok ? hand_palm(0, l) | hand_palm(1, r) << 1 : 0, ok = saw == 3, one = 0;
   struct pose gl, gr;
   float apart = 0.0f;
   if (ok) {
@@ -419,11 +520,27 @@ static int pad_in_hands(const float q[4], float dt, float goal[3]) {
     apart = fsqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     ok = apart > 0.05f && apart < 0.32f;
   }
-  if (ok != held) {
+#ifdef NEXO
+  int hand = grip_hand(saw, l, r, apart, &ok);
+  one = hand >= 0;
+#else
+  int hand = 0;
+#endif
+  int how = ok ? 1 : one ? 2 : 0;
+  if (how != held) {
     static u32 logged;
-    if (held >= 0 && logged++ < 20)
-      LOG("vr: controller %s", ok ? "in your hands" : "back at its place (hands not seen)");
-    held = ok;
+    if (held >= 0 && logged++ < 100)
+      LOG("vr: controller %s", ok ? "in your hands" : one ? "in one hand" : "left where it was (no hand known to hold it)");
+    held = how;
+  }
+  if (one) {
+    float rot[4], o[3];
+    to_game(g_seat.pos, g_seat.yaw_inv, hand ? r : l, id, &gl);
+    qmul(g_pad.align, q, rot);
+    qrot(rot, g_grip.off[hand], o);
+    for (int i = 0; i < 3; i++)
+      goal[i] = gl.pos[i] + o[i];
+    return 1;
   }
   if (!ok)
     return 0;
@@ -433,8 +550,10 @@ static int pad_in_hands(const float q[4], float dt, float goal[3]) {
   for (int i = 0; i < 3; i++)
     goal[i] = (gl.pos[i] + gr.pos[i]) * 0.5f;
   goal[1] += 0.015f;
-  if (fsqrt(dx * dx + dz * dz) <= 0.6f * apart)
+  if (fsqrt(dx * dx + dz * dz) <= 0.6f * apart) {
+    grip_save(gl.pos, gr.pos, goal, q);
     return 1; /* hands one above the other: no heading from them */
+  }
   /* the heading: forward is the palm line turned 90 degrees, (dx, dz) -> (dz, -dx) */
   float want[4], want_inv[4], have[4], have_inv[4], rot[4];
   yaw_to(dz, -dx, want, want_inv);
@@ -457,6 +576,7 @@ static int pad_in_hands(const float q[4], float dt, float goal[3]) {
   qrot(want, ahead, o);
   for (int i = 0; i < 3; i++)
     goal[i] += o[i];
+  grip_save(gl.pos, gr.pos, goal, q);
   return 1;
 }
 
@@ -483,6 +603,7 @@ static void pad_pose(struct tracked *out) {
     yaw_of(q, yaw, inv);
     qmul(g_seat.turn, inv, g_pad.align);
     g_pad.realign = 0;
+    g_grip.ok = 0; /* counted in the frame before */
     LOG("vr: controller heading aligned");
   }
   u64 t = now_us();
@@ -645,6 +766,17 @@ void vr_pad_read(u8 *d) {
   if (d[0x4c]) {
     memcpy(g_pad.q, d + 0x0c, 16);
     memcpy(g_pad.w, d + 0x28, 12);
+    float a[3], turn = fsqrt(g_pad.w[0] * g_pad.w[0] + g_pad.w[1] * g_pad.w[1] + g_pad.w[2] * g_pad.w[2]);
+    memcpy(a, d + 0x1c, 12);
+    float pull = fsqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    g_pad.weight = g_pad.weight > 0 ? g_pad.weight + (pull - g_pad.weight) * 0.02f : pull;
+    float shake = g_pad.weight > 0 ? pull / g_pad.weight - 1.0f : 0.0f;
+    if (shake < 0)
+      shake = -shake;
+    if (turn > g_pad.turn)
+      g_pad.turn = turn;
+    if (shake > g_pad.shake)
+      g_pad.shake = shake;
     g_pad.ok = 1;
   }
   u32 pressed = b & ~g_btn.prev;

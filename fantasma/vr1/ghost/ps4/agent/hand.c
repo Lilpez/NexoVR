@@ -24,6 +24,9 @@
  *    AgcDriver would have.
  * SPDX-License-Identifier: GPL-3.0-or-later */
 #include "vr2.h"
+#ifdef NEXO
+#include "nexo.h"
+#endif
 
 #include "../payload/rdna2gcn.h"
 
@@ -548,6 +551,10 @@ static void publish_palm(int hand, const float p[3]) {
 int hand_palm(int hand, float pos[3]) {
   if (hand < 0 || hand > 1)
     return 0;
+#ifdef NEXO /* the Quest's own hand tracking: no PS VR2 cameras, no libSceVrHand */
+  if (nexo_palm(hand, pos))
+    return 1;
+#endif
   for (int tries = 0; tries < 4; tries++) {
     u32 s = __atomic_load_n(&g_palms.seq, __ATOMIC_ACQUIRE);
     if (s & 1)
