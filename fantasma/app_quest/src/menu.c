@@ -62,7 +62,7 @@ enum {
     T_INICIANDO, T_ESPERA, T_SEM_IMAGEM, T_SEM_IMAGEM2, T_SEM_TV2, T_CODEC, T_MENU, T_JOGO_ABERTO, T_B_FORMA, T_CURVO,
     T_PLANO, T_Q_CAIU2, T_Q_ESPERA, T_Q_DEMORA, T_Q_DUAL, T_CABO, T_WIFI, T_TESTAR, T_TESTANDO, T_TESTE_NAO,
     T_TESTE_JOGO, T_ATUALIZAR, T_QUAL_AUTO, T_CORES, T_NATURAL, T_VIVAS, T_SONS, T_LIGADO, T_DICAS, T_RES, T_DEBUG,
-    T_SO_Q3, T_SO_Q2, T_TROCAR, T_BAT_BAIXA, T_RELATAR, T_RELATAR_OK, T_RELATAR_NAO, T_VR1_RECADO, T_TIPO_TODOS, T_ATUALIZANDO,
+    T_SO_Q3, T_SO_Q2, T_TROCAR, T_CLOSE_GAME, T_CLOSE_ASK, T_CLOSE_SAVE, T_BAT_BAIXA, T_RELATAR, T_RELATAR_OK, T_RELATAR_NAO, T_VR1_RECADO, T_TIPO_TODOS, T_ATUALIZANDO,
     T_GUARDAR, T_DICA1, T_DICA2, T_RECENTRADO, T_BIT_SO_CABO, T_DESLA, T_PRONTO, T_N_RECEBENDO, T_N_ATRASO, T_N_QUADROS,
     T_BATERIA_C, T_VIDEO, T_CONECTE, T_CABO_B, T_WIFI_B, T_VELOC, T_JOGOS, T_ATIVO, T_NAO_ACHOU, T_POR_OLHO_V,
     T_RESERVA, T_DESCON, T_LIGACAO, T_WIFI_RES, T_SEM_CABO, T_AUTOM, T_MANUAL, T_N_JOGOS, T_1_JOGO, T_PERDIDOS,
@@ -159,6 +159,9 @@ static const char *const TX[N_T][2] = {   /* ingles, portugues */
     [T_SO_Q3] = {"This resolution needs a Quest 3", "Esta resolução precisa de um Quest 3"},
     [T_SO_Q2] = {"Only on Quest 2 or newer", "Só no Quest 2 ou mais novo"},
     [T_TROCAR] = {"Switch game", "Trocar de jogo"},
+    [T_CLOSE_GAME] = {"Close game", "Fechar o jogo"},
+    [T_CLOSE_ASK] = {"Close the game?", "Fechar o jogo?"},
+    [T_CLOSE_SAVE] = {"Anything you haven't saved is lost.", "O que não foi salvo se perde."},
     [T_BAT_BAIXA] = {"Quest battery low", "Bateria do Quest fraca"},
     [T_RELATAR] = {"Report a problem", "Relatar um problema"},
     [T_RELATAR_OK] = {"Couldn't send it. It was saved on the Quest; try again later.", "Não deu para enviar. Ficou guardado no Quest; tente de novo depois."},
@@ -393,7 +396,8 @@ void ajuste_cor(float cor[3])
 /* -- alvos do laser ------------------------------------------------------------------- */
 enum { A_NADA, A_ABA, A_JOGO, A_PAG, A_SEC, A_OPC, A_BARRA, A_BARRA_AREA, A_ABRIR_BIB, A_LEMB_SIM, A_LEMB_NAO, A_MINI, A_FAV,
        A_SAIR_ESPERA, A_PEGAR, A_TRAVADA, A_TESTAR, A_ATUALIZAR, A_RELATAR, A_APOIAR, A_VOLUME,
-       A_LIGAR, A_DIGITAR, A_PERGUNTA, A_CANCELAR, A_NOVA, A_TECLA, A_PROCURAR, A_FECHAR, A_LETRA, A_REL };
+       A_LIGAR, A_DIGITAR, A_PERGUNTA, A_CANCELAR, A_NOVA, A_TECLA, A_PROCURAR, A_FECHAR, A_LETRA, A_REL,
+       A_CLOSE_GAME };
 typedef struct { float x, y, w, h; int tipo, a, b; } alvo_t;
 static alvo_t s_alvos[128];
 static int s_nalvos;
@@ -427,7 +431,7 @@ static void recado(int t) { s_recado.t = t; s_recado.ate = agora_ms() + 5000; }
 static int recado_vivo(void) { return s_recado.t && agora_ms() < s_recado.ate; }
 /* -- ligar o NexoVR no PS5 e atualizar (atualizar.c faz; aqui e quando pode) -------------- */
 static struct {
-    int janela;              /* 1 "tem jogo aberto?", 2 digitar o IP */
+    int janela;              /* 1 "tem jogo aberto?", 2 digitar o IP, 3 close the game? */
     double envia_ms;         /* hora marcada para enviar ao PS5 (0 = nada marcado) */
     double limpo_ms;         /* desde quando o PS5 diz que nao ha jogo aberto (0 = ha, ou nao se sabe) */
     double ligando_ms;       /* enviado: esperando o PS5 ligar para ca */
@@ -456,7 +460,8 @@ static void ligar_quadro(double agora, const char *no_ps5, int menu_aberto)
         if (dig == 2) U.janela = 0;
         else recado(T_IP_NAO);
     }
-    if (bib && !U.atualiza) { U.janela = 0; U.envia_ms = 0; }   /* ele ligou sozinho: nao ha o que enviar */
+    if (U.janela == 3 ? !jogo || !bib : bib && !U.atualiza) U.janela = 0;
+    if (bib && !U.atualiza) U.envia_ms = 0;   /* ele ligou sozinho: nao ha o que enviar */
     if (U.envia_ms > 0 && U.atualiza && (jogo || !bib)) {
         U.envia_ms = 0;
         if (jogo) recado(T_FECHE_ATU);
@@ -641,6 +646,9 @@ static void icone(int tipo, float cx, float cy, uint32_t c)
         tela_linha(cx, cy + 5, cx + 9, cy + 5, g, c);
         tela_circulo(cx + 3, cy - 5, 3, c, g);
         tela_circulo(cx - 3, cy + 5, 3, c, g);
+    } else if (tipo == 9) {   /* close: an x */
+        tela_linha(cx - 8, cy - 8, cx + 8, cy + 8, g, c);
+        tela_linha(cx - 8, cy + 8, cx + 8, cy - 8, g, c);
     } else if (tipo == 7) {   /* menu: tres linhas */
         for (int i = -1; i < 2; i++) tela_linha(cx - 9, cy + 6 * (float)i, cx + 9, cy + 6 * (float)i, g, c);
     } else if (tipo == 8) {   /* som */
@@ -807,6 +815,7 @@ static void conexao_ao_vivo(const char *id, const char *nome_jogo)
     linha_info(56, 800, 702, 58, 24, "PS5", ps5, jogos, 1);
     botao(924, 488, 340, 68, T(T_B_JOGO), 1, A_BARRA, 0);
     botao(924, 570, 340, 68, T(T_TROCAR), 0, A_ABRIR_BIB, 0);
+    if (biblio_ligada() && g_bib.aberto[0]) botao(924, 652, 340, 68, T(T_CLOSE_GAME), 0, A_CLOSE_GAME, 0);
 }
 
 /* o botao pequeno no fim de uma linha da lista */
@@ -966,6 +975,13 @@ static void janela_ligar(void)
     s_nalvos = 0;                       /* com a janela aberta, so ela responde; clicar fora fecha */
     alvo(0, 0, LW, PH, A_FECHAR, 0, 0);
     alvo(x, y, w, h, A_NADA, 0, 0);
+    if (U.janela == 3) {
+        txt(T(T_CLOSE_ASK), 378, 240, 34, 2, C_BRANCO, 0);
+        txt(T(T_CLOSE_SAVE), 378, 304, 24, 1, C_SUAVE, 0);
+        botao(378, 416, 270, 64, T(T_B_CANCELAR), 1, A_FECHAR, 0);
+        botao(668, 416, 270, 64, T(T_CLOSE_GAME), 0, A_CLOSE_GAME, 1);
+        return;
+    }
     if (!ip) {
         txt(T(T_TEM_JOGO), 378, 240, 34, 2, C_BRANCO, 0);
         txt(T(T_FECHE1), 378, 304, 24, 1, C_SUAVE, 0);
@@ -1473,22 +1489,24 @@ static void mini(void)
     icone(0, 52, 164, C_BRANCO);
     txt_meio(T(T_B_JOGO), 76, 130, 68, 25, 2, C_BRANCO, 0);
     alvo(24, 130, MW - 48, 68, A_MINI, 0, 0);
-    static const int icones[4] = {5, 6, 2, 7};
-    const int nomes[4] = {T_TROCAR, T_AJUSTES, T_B_CENTRO, T_MENU_COMPLETO};
-    for (int i = 0; i < 4; i++) {
-        const float y = 208 + 69 * (float)i;
+    static const int icones[5] = {5, 6, 2, 7, 9};
+    const int nomes[5] = {T_TROCAR, T_AJUSTES, T_B_CENTRO, T_MENU_COMPLETO, T_CLOSE_GAME};
+    const int rows = biblio_ligada() && g_bib.aberto[0] ? 5 : 4;   /* a game to close */
+    const float step = rows == 5 ? 58 : 69, mid = (step - 1) / 2;
+    for (int i = 0; i < rows; i++) {
+        const float y = 206 + step * (float)i;
         const int hv = hover(A_MINI, i + 1, 0), on = hv || (i == 1 && M.ajustes);
-        tela_linha(28, y + 68.5f, MW - 28, y + 68.5f, 1.5f, C_LINHA);
-        if (on) tela_retangulo(12, y + 1, MW - 24, 66, 12, C_LINHA);
+        tela_linha(28, y + step - 0.5f, MW - 28, y + step - 0.5f, 1.5f, C_LINHA);
+        if (on) tela_retangulo(12, y + 1, MW - 24, step - 3, 12, C_LINHA);
         const uint32_t c = on ? C_BRANCO : 0xffd5dae3u;
-        icone(icones[i], 40, y + 34, c);
-        txt_meio(T(nomes[i]), 76, y, 68, 25, on ? 2 : 1, c, 0);
+        icone(icones[i], 40, y + mid, c);
+        txt_meio(T(nomes[i]), 76, y, step - 1, 25, on ? 2 : 1, c, 0);
         if (i == 1) {
             const float q = M.ajustes ? -4 : 4;
-            tela_linha(376 - q, y + 26, 376 + q, y + 34, 2.4f, C_MUTE);
-            tela_linha(376 + q, y + 34, 376 - q, y + 42, 2.4f, C_MUTE);
+            tela_linha(376 - q, y + mid - 8, 376 + q, y + mid, 2.4f, C_MUTE);
+            tela_linha(376 + q, y + mid, 376 - q, y + mid + 8, 2.4f, C_MUTE);
         }
-        alvo(12, y, MW - 24, 68, A_MINI, i + 1, 0);
+        alvo(12, y, MW - 24, step - 1, A_MINI, i + 1, 0);
     }
     icone(8, 41, 527, C_SUAVE);
     barra_volume(76, 523, 298);
@@ -1641,6 +1659,11 @@ static void clicar(const alvo_t *a)
     case A_LIGAR: U.janela = 1; break;
     case A_DIGITAR: U.janela = 2; U.ip[0] = 0; break;
     case A_FECHAR: U.janela = 0; break;
+    case A_CLOSE_GAME:
+        if (!a->a) { U.janela = 3; break; }
+        U.janela = 0;
+        if (biblio_ligada() && g_bib.aberto[0]) biblio_fechar_jogo();
+        break;
     case A_PERGUNTA: marcar_envio(0, a->a ? 0 : DESCANSO_MS); break;
     case A_CANCELAR: U.envia_ms = 0; U.atualiza = 0; break;
     case A_TECLA: {
@@ -1747,6 +1770,7 @@ static void clicar(const alvo_t *a)
         else if (a->a == 1) { M.modo = MODO_CHEIO; M.aba = 1; M.dispensou = 1; colocar_na_frente(); }   /* trocar de jogo */
         else if (a->a == 2) M.ajustes = !M.ajustes;
         else if (a->a == 3) { entrada_recentrar(); colocar_na_frente(); }
+        else if (a->a == 5) { M.modo = MODO_CHEIO; M.aba = 0; M.dispensou = 1; U.janela = 3; colocar_na_frente(); }
         else { M.modo = MODO_CHEIO; M.dispensou = 1; colocar_na_frente(); }
         break;
     case A_LEMB_SIM: M.lembrete = 0; g_aj.lembrete = 1; ajustes_gravar(); M.aba = 2; M.sec = 5; break;
