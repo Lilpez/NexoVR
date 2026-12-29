@@ -91,6 +91,26 @@ static void velocidades(int quem, const float p[3], const float q[4], double t, 
     }
 }
 
+/* The headset's own speeds, from its motion sensors, over the ones worked out from two poses: the PS5 carries a controller
+ * on by them for ~50 to 100 ms, so the tracking's small noise, turned into speed, shook a long saber. What the runtime
+ * leaves out stays as worked out. */
+static void runtime_speed(const XrSpaceVelocity *grip, const XrSpaceVelocity *aim, float lin[3], float ang[3])
+{
+    if (grip->velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT)
+        lin[0] = grip->linearVelocity.x, lin[1] = grip->linearVelocity.y, lin[2] = grip->linearVelocity.z;
+    if (aim->velocityFlags & XR_SPACE_VELOCITY_ANGULAR_VALID_BIT)
+        ang[0] = aim->angularVelocity.x, ang[1] = aim->angularVelocity.y, ang[2] = aim->angularVelocity.z;
+}
+
+/* A hand that is nearly still is not carried on: 50 ms of its tremor's speed moved a menu's pointer more than the hand did.
+ * From `from` to `full` the speed comes in smoothly; swings keep all of it. */
+static void calm(float v[3], float from, float full)
+{
+    float k = (sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) - from) / (full - from);
+    k = k < 0 ? 0 : k > 1 ? 1 : k * k * (3 - 2 * k);
+    for (int i = 0; i < 3; i++) v[i] *= k;
+}
+
 static void por32(uint8_t *d, int i, uint32_t v) { memcpy(d + i, &v, 4); }
 static void por16(uint8_t *d, int i, uint16_t v) { memcpy(d + i, &v, 2); }
 static void por64(uint8_t *d, int i, uint64_t v) { memcpy(d + i, &v, 8); }
@@ -339,7 +359,8 @@ static void enviar_maos(XrSession se, XrSpace chao, XrTime xt, double t, double 
                 d[78] = eixo(sv.currentState.x);
                 d[79] = eixo(-sv.currentState.y);   /* como no navegador: para baixo cresce */
             }
-            XrSpaceLocation pg = {.type = XR_TYPE_SPACE_LOCATION}, mr = {.type = XR_TYPE_SPACE_LOCATION};
+            XrSpaceVelocity vg = {.type = XR_TYPE_SPACE_VELOCITY}, vm = {.type = XR_TYPE_SPACE_VELOCITY};
+            XrSpaceLocation pg = {.type = XR_TYPE_SPACE_LOCATION, .next = &vg}, mr = {.type = XR_TYPE_SPACE_LOCATION, .next = &vm};
             const XrSpaceLocationFlags ok = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
             if (xrLocateSpace(s_pega[m], chao, xt, &pg) == XR_SUCCESS && xrLocateSpace(s_mira[m], chao, xt, &mr) == XR_SUCCESS &&
                 (pg.locationFlags & ok) == ok && (mr.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
@@ -348,6 +369,9 @@ static void enviar_maos(XrSession se, XrSpace chao, XrTime xt, double t, double 
                 const float q[4] = {mr.pose.orientation.x, mr.pose.orientation.y, mr.pose.orientation.z, mr.pose.orientation.w};
                 float lin[3], ang[3];
                 velocidades(m, p, q, t, lin, ang);
+                runtime_speed(&vg, &vm, lin, ang);
+                calm(lin, 0.05f, 0.35f);   /* m/s */
+                calm(ang, 0.15f, 1.0f);    /* rad/s */
                 porf(d, 24, p, 3);
                 porf(d, 36, q, 4);
                 porf(d, 52, lin, 3);
