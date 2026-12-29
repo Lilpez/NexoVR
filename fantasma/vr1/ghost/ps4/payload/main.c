@@ -3088,7 +3088,11 @@ static void dmem_learn(void) {
  * while after the kernel's block: as the agent's log stops growing, the kernel log is read for one about this game,
  * 150 ms into the silence and then five times a second (once a second after 5 s: some games just say little). */
 #define LOOK_MS 700 /* the look's own time: most games went 1 to 3 s after their last line */
-static uint64_t g_look_at, g_look_until;
+static uint64_t g_look_at;
+#ifdef NEXO
+#define CRASH_GOING_MS 8000
+#else
+static uint64_t g_look_until;
 
 struct look_ctx {
   pid_t pid;
@@ -3150,6 +3154,7 @@ static CrashMap *look_maps(pid_t pid, int *count) {
     *count = n;
   return maps;
 }
+#endif
 
 static void crash_tick(pid_t pid, intptr_t proc, int grew) {
   const uint64_t now = mono_ms();
@@ -3171,6 +3176,16 @@ static void crash_tick(pid_t pid, intptr_t proc, int grew) {
   if (!crashed)
     return;
   g_looked = 1;
+#ifdef NEXO
+  /* Only what the kernel's log says. Reading the memory of a game that is going away came just before a console that
+   * went down (Beat Saber): nothing of the game is touched again until it is gone. */
+  step("a crashed game going away");
+  say("look: signal %d in the game's thread %s, %lu ms after its last line: rip 0x%llx rsp 0x%llx rax 0x%llx",
+      regs.signal, regs.thread, (unsigned long)(now - g_quiet_ms), (unsigned long long)regs.reg[CR_RIP],
+      (unsigned long long)regs.reg[CR_RSP], (unsigned long long)regs.reg[CR_RAX]);
+  for (int i = 0; i < CRASH_GOING_MS / 50 && game_alive(pid, proc); i++)
+    usleep(50000);
+#else
   step("a look at the crashed game");
   const uint64_t from = mono_ms();
   g_look_until = from + LOOK_MS;
@@ -3183,6 +3198,7 @@ static void crash_tick(pid_t pid, intptr_t proc, int grew) {
   const int lines = maps ? crash_look(&regs, &source) : 0;
   say("look: %d lines in %lu ms", lines, (unsigned long)(mono_ms() - from));
   free(maps);
+#endif
 }
 
 /* Relay the agent's log and serve its requests until the game ends (0) or a newer injector
