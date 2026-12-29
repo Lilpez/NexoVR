@@ -1070,7 +1070,9 @@ static int tracker_init(void) {
  * call runs here on 512 KB, one caller at a time, with its request and result buffer here too, and
  * the first `n` bytes of the result are copied out. tests/ps4/test_agent_stack.c runs it from a
  * thread with too little stack. */
+#ifndef NEXO
 static u8 g_tstack[0x80000] __attribute__((aligned(64)));
+#endif
 static u8 g_tgp[0x20] __attribute__((aligned(16)));
 static u8 g_tres[0x400] __attribute__((aligned(16)));
 static volatile u32 g_tlock;
@@ -1101,8 +1103,15 @@ int vr2_tracker_result(const void *gp, void *out, size_t n) {
   while (__atomic_exchange_n(&g_tlock, 1, __ATOMIC_ACQUIRE))
     sceKernelUsleep(20);
   memcpy(g_tgp, gp, sizeof g_tgp);
+#ifdef NEXO
+  /* NexoVR's own answer takes about 2 KB of stack, so the game's thread keeps its own. On the agent's stack, a Unity
+   * game's garbage collector that stops the thread here would take our stack pointer for the thread's and read from it
+   * up to where the thread's stack ends: over the agent's memory and into the first page it may not read. */
+  int rc = sceVrTracker2GetResult(g_tgp, g_tres);
+#else
   int rc = vr2_on_agent_stack((int (*)(const void *, void *))sceVrTracker2GetResult, g_tgp, g_tres,
                               g_tstack + sizeof g_tstack);
+#endif
   if (rc == 0) {
     memcpy(out, g_tres, n);
     if (sense_quality_says(*(const s32 *)(g_tres + 0x1c)))
