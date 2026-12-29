@@ -2042,7 +2042,7 @@ void menu_iniciar(JavaVM *vm, const char *lingua_quest, int passthrough)
 int menu_pronto(void) { return s_tem_tela; }
 int menu_visivel(void) { return s_tem_tela && (atomic_load(&g_menu_aberto) || s_opac > 0.01f); }   /* conta enquanto some */
 int menu_queda(void) { return s_queda; }   /* a ultima imagem fica, escurecida, com um aviso pequeno */
-int menu_quarto(void) { return menu_visivel() && !s_queda && !s_vivo && s_pass_ok && g_aj.ambiente && M.modo != MODO_TV; }
+int menu_quarto(void) { return menu_visivel() && !s_queda && !s_vivo && s_pass_ok && g_aj.ambiente; }
 static float s_hud_opac, s_dbg_opac;
 int menu_animando(void)
 {
