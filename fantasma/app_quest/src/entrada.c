@@ -368,6 +368,16 @@ static void enviar_maos(XrSession se, XrSpace chao, XrTime xt, double t, double 
             tem_pose = 1;
         }
         if (!tem_pose) s_antes[m].tem = 0;
+        if (menu && tem_pose) {   /* our menu is open: the game's own pointer goes under the floor, or two lines show. Still
+                                     tracked, so that no game stops to ask for its controllers */
+            float p[3];
+            const float down[4] = {-0.70710678f, 0, 0, 0.70710678f}, still[6] = {0};
+            memcpy(p, d + 24, sizeof p);
+            p[1] -= 3.0f;
+            porf(d, 24, p, 3);
+            porf(d, 36, down, 4);
+            porf(d, 52, still, 6);
+        }
         por16(d, 12, bits);
         atomic_fetch_add(&s_cont_maos[m], bits & 1);
         rede_para_ps5(d);
